@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>When the Mountain Calls: The ASCII Roguelike</title>
+<style>
+  :root{
+    --ink:#e8e3d3; --dim:#8b93a7; --amber:#ffb454; --cyan:#7fd8e8;
+    --red:#ff5d5d; --green:#9fe870; --panel:#161b26; --edge:#2c3548;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:#0b0e14;color:var(--ink);
+    font-family:ui-monospace,"DejaVu Sans Mono",Menlo,Consolas,monospace}
+  body{max-width:1280px;margin:0 auto;padding:10px 14px}
+  header{display:flex;justify-content:space-between;align-items:baseline;gap:16px}
+  h1{font-size:25px;margin:2px 0;color:var(--amber);letter-spacing:1px}
+  .tag{color:var(--dim);font-size:13px}
+  main{display:flex;gap:14px;align-items:flex-start}
+  #mapwrap{background:#0e1219;border:1px solid var(--edge);border-radius:8px;padding:10px 12px}
+  #map{margin:0;font-size:18px;line-height:1.06;letter-spacing:2.5px;white-space:pre}
+  #map .player{color:#fff;background:#8a4b12;font-weight:bold;border-radius:2px}
+  #map .player.targeted{background:#a31616}
+  #map .foe{color:#ff9d76;font-weight:bold}
+  #map .foe.windup{color:#fff;background:#a31616}
+  #map .foe.exposed{color:var(--green)}
+  #map .marked{color:var(--red);font-weight:bold}
+  #map .rock{color:#4a5468}#map .peak{color:#7d8aa5}#map .pine{color:#3f7d4e}
+  #map .path{color:#6d7285}#map .snow{color:#aebdd4}#map .scree{color:#c9a86a}
+  #map .grass{color:#7fae56}#map .ice{color:var(--cyan)}#map .bramble{color:#b06ac9}
+  #map .shortcut{color:var(--amber)}#map .fire{color:#ff8c42;font-weight:bold}
+  #map .clue{color:var(--amber);font-weight:bold}#map .exit{color:var(--green);font-weight:bold}
+  #map .quest{color:#ffd75e;font-weight:bold;background:#4a3808}
+  #map .item{color:#ffe9a8;font-weight:bold}
+  #map .dim{opacity:.38}
+  aside{flex:1;min-width:330px;background:var(--panel);border:1px solid var(--edge);
+    border-radius:8px;padding:8px 14px;font-size:13px;line-height:1.28}
+  aside h2{font-size:12.5px;letter-spacing:1.5px;color:var(--amber);margin:8px 0 2px}
+  aside p{margin:3px 0} aside ul{margin:3px 0;padding-left:16px}
+  aside li.have{color:var(--green)} aside li.lack{color:var(--dim)}
+  aside li.danger{color:var(--red);font-weight:bold} aside li.good{color:var(--green)}
+  .seedline{font-size:15px;color:var(--cyan)}
+  .regionline{display:flex;gap:14px;align-items:center;margin-top:6px;font-size:15px}
+  .reggrid{line-height:1.25;font-size:16px}
+  .reg{display:inline-block;width:24px;text-align:center;border:1px solid var(--edge);
+    border-radius:4px;margin:1px;color:var(--dim)}
+  .reg.seen{color:var(--ink)} .reg.here{background:#8a4b12;color:#fff;font-weight:bold}
+  .clue{color:#ffd75e}.choice{background:#1d2434;border-left:3px solid var(--amber);padding:6px 8px}
+  .hp{color:var(--green)} .dimtext{color:var(--dim)}
+  #log{background:#0e1219;border:1px solid var(--edge);border-radius:8px;
+    padding:6px 12px;margin-top:8px;font-size:13.5px;line-height:1.4;min-height:76px}
+  footer{display:flex;justify-content:space-between;gap:16px;margin-top:8px;
+    color:var(--dim);font-size:13px;flex-wrap:wrap}
+  footer b{color:var(--ink)}
+  #seedform input{background:#0e1219;color:var(--ink);border:1px solid var(--edge);
+    border-radius:4px;padding:3px 7px;font:inherit;width:110px}
+  #seedform button{background:#8a4b12;color:#fff;border:0;border-radius:4px;
+    padding:4px 10px;font:inherit;cursor:pointer}
+  #overlay{position:fixed;inset:0;background:rgba(5,7,11,.72);
+    display:flex;align-items:center;justify-content:center}
+  #overlay[hidden]{display:none}
+  #overlay .card{background:var(--panel);border:2px solid var(--amber);border-radius:10px;
+    padding:26px 34px;max-width:640px;text-align:center;font-size:16px;line-height:1.5}
+  #overlay h1{font-size:27px}
+  #status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+</style>
+</head>
+<body>
+<header>
+  <h1>^ WHEN THE MOUNTAIN CALLS ^</h1>
+  <div class="tag">an original ASCII roguelike · 9 regions · 1 @ · every foe telegraphs its blow</div>
+</header>
+<main>
+  <section id="mapwrap" aria-label="ASCII map of the seeded mountain pass">
+    <pre id="map"></pre>
+  </section>
+  <aside id="panel" aria-label="Quest, clue, gear, stance and enemy intents"></aside>
+</main>
+<section id="log" aria-label="Run log"></section>
+<footer>
+  <div><b>Move/bump-attack</b> arrows · WASD · vi-keys &nbsp; <b>1</b> Bold <b>2</b> Brace <b>3</b> Swift
+    &nbsp; <b>.</b> wait/brace &nbsp; <b>Q</b> tonic &nbsp; <b>F</b> flare &nbsp; <b>R</b> retry seed &nbsp; <b>N</b> new seed</div>
+  <form id="seedform"><label>Seed <input id="seedinput" placeholder="e.g. 1210"></label>
+    <button type="submit">Cross this pass</button></form>
+  <div>Credits: original ASCII glyphs drawn in code by the maker — no external art pack used; no library. Death ends the run.</div>
+</footer>
+<div id="overlay" hidden></div>
+<p id="status" role="status" aria-live="polite"></p>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

@@ -1,5 +1,6 @@
-// serve.ts — tiny local static server for playtesting game/ (Node 22, stdlib only).
-// Usage: node serve.ts [port]   then open http://localhost:8080/?seed=1210
+// serve.ts — tiny local static server for playtesting game/ (Node 22,
+// standard library only). Usage: node serve.ts [port]
+// then open http://localhost:8080/?seed=1210
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
@@ -24,6 +25,6 @@ createServer(async (req, res) => {
     res.end(body);
   } catch {
     res.writeHead(404, { "content-type": "text/plain" });
-    res.end("not found");
+    res.end("not found: " + rel);
   }
 }).listen(port, () => console.log("When the Mountain Calls at http://localhost:" + port));

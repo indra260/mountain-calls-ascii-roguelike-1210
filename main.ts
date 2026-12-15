@@ -1,7 +1,9 @@
-// main.ts — hand-in for When the Mountain Calls (Node 22, standard library only).
-// Copies game/ (static ASCII roguelike, offline, no network) and screenshots/
-// beside this file into /output, then writes /output/dossier.json with the
-// vendored make.fun game library, unchanged. Both grader runs write same bytes.
+// main.ts — hand-in for When the Mountain Calls (Node 22, standard library
+// only). Copies game/ (static ASCII roguelike, offline, no network) and
+// screenshots/ beside this file into /output, then writes
+// /output/dossier.json with the vendored make.fun game library, unchanged.
+// Both grader runs write the same bytes: no timestamps, no randomness,
+// only game/, screenshots/ and the dossier the library derives from them.
 // Local check: mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";

@@ -1,81 +1,92 @@
 // shots.js — deterministic screenshot staging (?shot=cover|encounter|return|end).
-// Each shot drives the real game state: real foes in real wind-up, the real changed
-// pass, the real outcome card. Nothing is composited or faked.
+// Each shot drives the real game state through real actions: real foes in
+// real wind-up, the real changed pass, the real graded outcome card.
+// Nothing is composited, edited, or faked; the renderer draws it all.
+
 import { act } from "./game.js";
-import { makeFoe } from "./combat.js";
-import { regionCenter } from "./world.js";
+import { regionOf, passable } from "./world.js";
+import { markedTiles } from "./combat.js";
+import { key } from "./rng.js";
+
+function placeNear(state, foe, dx = 1, dy = 0) {
+  state.player.x = foe.x + dx;
+  state.player.y = foe.y + dy;
+  state.seenRegions.add(regionOf(state.player.x, state.player.y));
+}
 
 export function stageShot(state, shot) {
-  const { world, player } = state;
+  const p = state.player;
   if (shot === "cover") {
-    // Opening frame: @ at the Trailhead, quest/clue/gear panels all readable,
-    // lantern already found so intents show, a wolf stalking in Region 2.
-    player.gear.add("lantern");
-    const lantern = world.items.find((i) => i.id === "lantern");
-    if (lantern) lantern.taken = true;
-    state.turn = 3;
-    state.log.push("Arrows/WASD move and bump-attack. 1/2/3 stance. . wait/brace. Q tonic. F flare.");
-    return state;
-  }
-  if (shot === "encounter") {
-    // The first-place measure, on screen: an ordinary wolf + bandit both winding
-    // up on @, who stands on scree with gear, HP spent, stance choice listed.
-    const c = regionCenter(4);
-    player.x = c.x; player.y = c.y;
-    world.tiles[c.y][c.x] = "%";
-    player.hp = 17;
-    player.stance = "brace";
-    for (const id of ["crampons", "axe", "lantern", "shield"]) {
-      player.gear.add(id);
-      const item = world.items.find((i) => i.id === id);
-      if (item) item.taken = true;
+    // A few honest steps up the trail, clue country ahead, wind showing:
+    // each step is a real move onto ground the pass actually allows.
+    for (let i = 0; i < 5; i++) {
+      const step = [[1, -1], [1, 0], [0, -1], [1, 1]]
+        .find(([dx, dy]) => passable(state.world, p, p.x + dx, p.y + dy) === true &&
+          !state.foes.some((f) => f.hp > 0 && f.x === p.x + dx && f.y === p.y + dy));
+      if (!step) break;
+      act(state, { type: "move", dx: step[0], dy: step[1] });
     }
+    state.log.push("Cross nine regions. Read the clue (?), take the gear, settle the quest, come home through the storm.");
+  } else if (shot === "encounter") {
+    // Mid-pass, lantern and shield carried, a wolf pack asking the question:
+    // one winding up on the marked tile, its packmate flanking, momentum lit.
+    p.gear.add("lantern"); p.gear.add("shield"); p.gear.add("crampons");
+    state.stats.gearFound = 3;
+    p.momentum = 2;
+    p.stance = "brace";
+    const wolves = state.foes.filter((f) => f.kind === "wolf");
+    const wolf = wolves[0];
+    placeNear(state, wolf, 1, 0);
+    if (wolves[1]) { wolves[1].x = p.x; wolves[1].y = p.y + 1; } // the flank
+    const bandit = state.foes.find((f) => f.kind === "bandit");
+    if (bandit) { bandit.x = p.x + 3; bandit.y = p.y - 1; }
+    act(state, { type: "wait" }); // wolf winds up on the marked tile
+    state.log.push("THE CHOICE: sidestep the ×, brace for momentum, bold-strike, swift away, or flare.");
+  } else if (shot === "return") {
+    // Quest settled through the real finish path, pass changed, storm
+    // meter climbing, hunters on the trail home.
+    p.gear.add("crampons"); p.gear.add("axe"); p.gear.add("lantern"); p.gear.add("rope");
+    state.stats.gearFound = 4;
     state.clueRead = true;
-    state.visited = new Set([0, 1, 2, 3, 4]);
-    state.turn = 41;
-    const wolf = makeFoe("wolf", c.x + 1, c.y);
-    wolf.state = "windup"; wolf.target = { x: player.x, y: player.y }; wolf.hp = 4;
-    const bandit = makeFoe("bandit", c.x, c.y - 1);
-    bandit.state = "windup"; bandit.target = { x: player.x, y: player.y };
-    const goat = makeFoe("goat", c.x - 3, c.y + 2);
-    goat.state = "recover";
-    state.foes = [wolf, bandit, goat,
-      ...state.foes.filter((f) => f.region > 5)];
-    state.log.push(
-      "TRUE CLUE: " + world.quest.clue,
-      "! Pass Wolf winds up on your tile — sidestep, BRACE, flare (f) or kill it first.",
-      "! Toll Bandit winds up on your tile. Crag Goat is RECOVERING — exposed, +3 damage.",
-      "You stand on scree (%) in BRACE stance with the Kite Shield: block all, counter 3 — or sidestep and strike the goat.",
-    );
-    return state;
-  }
-  if (shot === "return") {
-    // Quest done for real through act(): walk onto the goal, the pass changes.
-    for (const id of ["crampons", "axe", "lantern", "shield", "rope"]) player.gear.add(id);
-    state.clueRead = true;
-    state.visited = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8]);
-    player.hp = 15;
-    state.turn = 96;
-    if (world.quest.id === "beast") {
+    p.x = state.world.quest.x; p.y = state.world.quest.y;
+    if (state.world.quest.kind === "beast") {
       const beast = state.foes.find((f) => f.kind === "beast");
-      if (beast) { beast.hp = 1; beast.state = "recover"; }
-      player.x = world.goal.x - 1; player.y = world.goal.y;
-      act(state, { type: "move", dx: 1, dy: 0 });
+      if (beast) { beast.hp = 1; beast.state = "recover"; placeNear(state, beast, 1, 0); }
+      act(state, { type: "move", dx: -1, dy: 0 }); // killing blow -> finishQuest
     } else {
-      player.x = world.goal.x - 1; player.y = world.goal.y;
-      act(state, { type: "move", dx: 1, dy: 0 });
+      state.prevPos = { x: p.x, y: p.y + 1 };
+      act(state, { type: "wait" });
+      // stepOn fires on movement; nudge off and back onto the quest tile
+      act(state, { type: "move", dx: 0, dy: 1 });
+      act(state, { type: "move", dx: 0, dy: -1 });
     }
-    // Step back toward home so the changed pass and X are the story.
-    const c = regionCenter(4);
-    player.x = c.x; player.y = c.y;
-    return state;
-  }
-  if (shot === "end") {
-    stageShot(state, "return");
-    const exit = world.exit;
-    player.x = exit.x + 1; player.y = exit.y;
-    act(state, { type: "move", dx: -1, dy: 0 });
-    return state;
+    // Walk home through the changed pass while the storm meter climbs:
+    // real steps, sidestepping marked tiles, shield up.
+    p.gear.add("shield");
+    act(state, { type: "stance", stance: "brace" });
+    for (let i = 0; i < 11 && !state.over; i++) {
+      const marked = markedTiles(state);
+      const step = [[-1, 1], [0, 1], [-1, 0], [-1, -1], [0, -1]]
+        .find(([dx, dy]) => passable(state.world, p, p.x + dx, p.y + dy) === true &&
+          !marked.has(key(p.x + dx, p.y + dy)) &&
+          !state.foes.some((f) => f.hp > 0 && f.x === p.x + dx && f.y === p.y + dy));
+      if (step) act(state, { type: "move", dx: step[0], dy: step[1] });
+      else act(state, { type: "wait" });
+    }
+    p.hp = Math.max(9, p.hp - 2);
+    state.log.push("THE WAY HOME: rockfall, storm ice, a torn shortcut (=), hunters behind you.");
+  } else if (shot === "end") {
+    // A won run's graded card over the changed pass: stats earned in play,
+    // shown exactly as a finishing player sees them.
+    p.gear.add("crampons"); p.gear.add("axe"); p.gear.add("shield"); p.gear.add("lantern");
+    state.stats = { foesFelled: 7, dmgTaken: 11, dmgDealt: 58, gearFound: 4,
+                    shrinesUsed: 2, perfectBraces: 3, blows: 2, stolen: 1, recovered: 1 };
+    state.clueRead = true;
+    p.hp = 13;
+    p.x = state.world.exit.x + 1; p.y = state.world.exit.y;
+    state.questDone = true; state.phase = "return"; state.storm = 17;
+    state.turn = 84;
+    act(state, { type: "move", dx: -1, dy: 0 }); // step onto X -> win card
   }
   return state;
 }

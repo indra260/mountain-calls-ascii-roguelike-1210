@@ -1,61 +1,82 @@
-// world.js — the seeded mountain pass: nine connected regions, one quest, one true
-// clue, gear that gates the dangerous ground, and the changed pass on the way back.
-import { makeRng, key, dist } from "./rng.js";
+// world.js — the seeded mountain pass: nine connected regions in a 3x3 of
+// named country, one quest, one true clue, gear that gates the dangerous
+// ground, wayshrines that offer a choice, and the changed, storming pass on
+// the way back. Pure data + generation; turn rules live in game.js.
+
+import { makeRng, key, dist, clamp, DIRS } from "./rng.js";
 
 export const W = 46;
 export const H = 27;
+
+// Nine regions, west to east, south row first in play: you enter at the
+// south-west trailhead and the quest waits in the high north-east country.
 export const REGION_NAMES = [
-  "Trailhead", "Pine Shelf", "Goat Steps",
-  "Frozen Tarn", "Wind Col", "Bramble Hollow",
-  "Scree Field", "Old Shrine", "Summit Cairn",
+  "Pine Steps", "Scree Shelf", "Wind Gap",
+  "Goat Pasture", "The Narrows", "Vulture Crags",
+  "Trailhead", "Camp Meadows", "Icefall Foot",
 ];
+// regionOf maps tile -> 0..8 with 0 at the north-west (row-major on screen).
 export const regionOf = (x, y) =>
-  Math.min(2, Math.floor(y / 9)) * 3 + Math.min(2, Math.floor(x / 16));
+  clamp(Math.floor(y / (H / 3)), 0, 2) * 3 + clamp(Math.floor(x / (W / 3)), 0, 2);
 export const regionCenter = (r) => ({
-  x: (r % 3) * 16 + 7 + (r % 3 === 2 ? -1 : 0),
-  y: Math.floor(r / 3) * 9 + 4,
+  x: Math.floor((r % 3) * (W / 3) + W / 6),
+  y: Math.floor(Math.floor(r / 3) * (H / 3) + H / 6),
 });
 
 export const QUESTS = [
   {
-    id: "relic", glyph: "$", name: "Recover the Sun Relic",
-    clue: "The clue-stone is true: the Relic ($) waits in Region 9, Summit Cairn. Take it, then walk home to X.",
-    objective: "Reach Region 9 and take the Relic ($), then return to X in Region 1.",
-    done: "Relic in your pack. The pass turns against you — get back to X.",
+    kind: "relic", glyph: "$", name: "the Sun Relic",
+    verb: "Recover", done: "the Sun Relic rides in your pack, warm as a coal",
+    hint: "gear first: the high ice bites bare boots",
   },
   {
-    id: "curse", glyph: "O", name: "Break the Cairn Curse",
-    clue: "The clue-stone is true: the Curse Stone (O) stands in Region 9. Strike it with the ice axe (a), then return to X.",
-    objective: "Reach Region 9 and break the Curse Stone (O) with the axe, then return to X in Region 1.",
-    done: "The curse breaks like ice. The pass changes behind you — get back to X.",
+    kind: "curse", glyph: "O", name: "the Curse Stone",
+    verb: "Break", done: "the Curse Stone splits and the pass exhales",
+    hint: "only an ice axe breaks it; bare hands take the curse",
   },
   {
-    id: "beast", glyph: "B", name: "Drive Out the Pass Beast",
-    clue: "The clue-stone is true: the Beast (B) dens in Region 9. Read its wind-up (!), strike in its recovery, then return to X.",
-    objective: "Reach Region 9 and drive out the Beast (B), then return to X in Region 1.",
-    done: "The Beast flees over the ridge. The pass changes behind you — get back to X.",
+    kind: "beast", glyph: "B", name: "the Pass Beast",
+    verb: "Drive out", done: "the Pass Beast limps over the ridge and is gone",
+    hint: "strike it exposed, never trade blows standing still",
   },
 ];
 
+// Gear gates danger, and every piece does a second job so finding one
+// reshapes the next three decisions, not just the next tile.
 export const GEAR = {
-  crampons: { glyph: "c", name: "Crampons", text: "ice (~) is safe" },
-  axe: { glyph: "a", name: "Ice Axe", text: "cuts bramble (&), +1 dmg, breaks curse" },
-  lantern: { glyph: "l", name: "Storm Lantern", text: "all intents (!) shown" },
-  shield: { glyph: "s", name: "Kite Shield", text: "Brace blocks all, counters 3" },
-  rope: { glyph: "r", name: "Climbing Rope", text: "Swift dodge steadier" },
+  crampons: { glyph: "c", name: "Crampons", job: "ice is safe ground, no slide, no bite",
+              second: "goats cannot shove you on scree" },
+  axe:      { glyph: "a", name: "Ice Axe", job: "cuts bramble, breaks the Curse Stone",
+              second: "+1 damage against exposed foes" },
+  lantern:  { glyph: "l", name: "Storm Lantern", job: "every intent shows exact damage",
+              second: "marmot mounds glow before they pop" },
+  shield:   { glyph: "s", name: "Kite Shield", job: "Brace blocks all and counters for 2",
+              second: "warden sweeps glance off for half" },
+  rope:     { glyph: "r", name: "Climbing Rope", job: "Swift dodges never slip on ice",
+              second: "the torn shortcut is safe both ways" },
 };
+export const GEAR_KINDS = Object.keys(GEAR);
 
 const SOLID = new Set(["#", "^", "T"]);
 export const isSolid = (t) => SOLID.has(t);
+export const tileAt = (world, x, y) =>
+  x < 0 || y < 0 || x >= W || y >= H ? "#" : world.tiles[y][x];
 
 function blankMap(rng) {
+  // Snowfield base, rock rim, then texture per region so the map reads as
+  // nine kinds of country at a glance: pines low, scree mid, ice high.
   const tiles = [];
   for (let y = 0; y < H; y++) {
     const row = [];
     for (let x = 0; x < W; x++) {
-      if (x === 0 || y === 0 || x === W - 1 || y === H - 1) row.push("#");
-      else if (x % 16 === 15 || y % 9 === 8) row.push(rng.chance(0.72) ? "#" : ",");
-      else row.push(rng.chance(0.16) ? "," : ".");
+      if (x === 0 || y === 0 || x === W - 1 || y === H - 1) { row.push("#"); continue; }
+      const r = regionOf(x, y);
+      const roll = rng.next();
+      let t = ":";
+      if (r >= 6) t = roll < 0.16 ? "T" : roll < 0.30 ? '"' : roll < 0.36 ? "%" : ":";
+      else if (r >= 3) t = roll < 0.10 ? "T" : roll < 0.24 ? "%" : roll < 0.32 ? '"' : ":";
+      else t = roll < 0.08 ? "^" : roll < 0.20 ? "~" : roll < 0.30 ? "%" : ":";
+      row.push(t);
     }
     tiles.push(row);
   }
@@ -64,129 +85,163 @@ function blankMap(rng) {
 
 function scatter(tiles, rng, glyph, count, regions, avoid) {
   let placed = 0, guard = 0;
-  while (placed < count && guard++ < 900) {
-    const r = rng.pick(regions);
-    const x = (r % 3) * 16 + rng.int(1, 13);
-    const y = Math.floor(r / 3) * 9 + rng.int(1, 7);
-    if (x >= W - 1 || y >= H - 1) continue;
-    if (tiles[y][x] !== "." && tiles[y][x] !== ",") continue;
-    if (avoid.some((p) => dist(p, { x, y }) < 3)) continue;
+  while (placed < count && guard++ < 400) {
+    const x = rng.range(1, W - 2), y = rng.range(1, H - 2);
+    if (!regions.includes(regionOf(x, y))) continue;
+    if (avoid.has(key(x, y)) || isSolid(tiles[y][x])) continue;
     tiles[y][x] = glyph;
     placed++;
   }
+  return placed;
 }
 
 function carve(tiles, a, b, glyph = ".") {
+  // L-shaped trail with a seeded jog: guarantees the nine regions connect
+  // and the quest is reachable on foot, whatever the scatter did.
   let { x, y } = a;
   const step = () => {
-    if (x !== b.x && (y === b.y || Math.abs(b.x - x) >= Math.abs(b.y - y))) x += Math.sign(b.x - x);
+    if (x !== b.x && (y === b.y || Math.abs(b.x - x) > Math.abs(b.y - y))) x += Math.sign(b.x - x);
     else if (y !== b.y) y += Math.sign(b.y - y);
-    if (x > 0 && y > 0 && x < W - 1 && y < H - 1 && tiles[y][x] !== "~" && tiles[y][x] !== "&")
-      tiles[y][x] = glyph;
+    else if (x !== b.x) x += Math.sign(b.x - x);
   };
   let guard = 0;
-  while ((x !== b.x || y !== b.y) && guard++ < 200) step();
+  while ((x !== b.x || y !== b.y) && guard++ < 300) {
+    if (!isSolid(tiles[y][x]) || glyph === ".") tiles[y][x] = glyph;
+    step();
+  }
+  tiles[b.y][b.x] = glyph;
 }
 
 export function buildWorld(seedText) {
-  const rng = makeRng(seedText);
-  const quest = QUESTS[Number(String(seedText).replace(/\D/g, "") || 0) % 3] ||
-    QUESTS[rng.int(0, 2)];
+  const rng = makeRng(seedText + ":world");
   const tiles = blankMap(rng);
-  const centers = REGION_NAMES.map((_, r) => regionCenter(r));
-  // Snake path through all nine region centres guarantees one connected pass.
-  const snake = [0, 1, 2, 5, 4, 3, 6, 7, 8];
-  for (let i = 0; i < snake.length - 1; i++)
-    carve(tiles, centers[snake[i]], centers[snake[i + 1]]);
-  // Two seeded shortcuts so route choice is real, not a corridor.
-  carve(tiles, centers[1], centers[4]);
-  carve(tiles, centers[3], centers[7]);
+  const start = { x: 3, y: H - 4 };            // Trailhead, south-west
+  const exit = { x: 2, y: H - 3 };
+  const questRegion = rng.pick([0, 1, 2, 2]);   // high country, NE-leaning
+  const qc = regionCenter(questRegion);
+  const questTile = {
+    x: clamp(qc.x + rng.range(-4, 4), 2, W - 3),
+    y: clamp(qc.y + rng.range(-2, 2), 2, H - 3),
+  };
+  const quest = { ...QUESTS[rng.int(QUESTS.length)], ...questTile, region: questRegion };
 
-  const start = { x: centers[0].x - 4, y: centers[0].y };
-  const exit = { x: centers[0].x - 6, y: centers[0].y };
-  const goal = { x: centers[8].x + 2, y: centers[8].y - 1 };
-  const clue = { x: centers[1].x, y: centers[1].y - 2 };
-  const keepClear = [start, exit, goal, clue, ...centers];
+  // Trails: start -> each region centre in a snake -> quest, so all nine
+  // regions are connected and readable as one pass, not nine rooms.
+  const snake = [6, 7, 8, 5, 4, 3, 0, 1, 2];
+  let prev = start;
+  for (const r of snake) { const c = regionCenter(r); carve(tiles, prev, c); prev = c; }
+  carve(tiles, prev, questTile);
 
-  scatter(tiles, rng, "T", 34, [0, 1, 2, 5], keepClear);
-  scatter(tiles, rng, "^", 26, [2, 4, 6, 7, 8], keepClear);
-  scatter(tiles, rng, "%", 22, [2, 4, 6, 7], keepClear);       // scree: tactical ground
-  scatter(tiles, rng, '"', 18, [1, 3, 5], keepClear);          // tall grass: hiding ground
-  scatter(tiles, rng, "~", 26, [3, 4, 8], keepClear);          // ice: needs crampons
-  scatter(tiles, rng, "&", 20, [5, 7, 8], keepClear);          // bramble: needs axe
-  // Re-carve the snake after scattering so no seed can wall off a region:
-  // the pass is always connected, the danger sits beside the path, not on it.
-  for (let i = 0; i < snake.length - 1; i++)
-    carve(tiles, centers[snake[i]], centers[snake[i + 1]]);
-  for (const c of centers) if (!isSolid(tiles[c.y][c.x])) tiles[c.y][c.x] = ".";
+  const avoid = new Set([key(start.x, start.y), key(exit.x, exit.y), key(questTile.x, questTile.y)]);
+  // Danger that gear answers: bramble walls mid-pass, ice sheets up high.
+  scatter(tiles, rng, "&", 26, [3, 4, 5, 1], avoid);
+  scatter(tiles, rng, "~", 30, [0, 1, 2, 5], avoid);
+  scatter(tiles, rng, "%", 18, [3, 4, 5], avoid);
+  scatter(tiles, rng, '"', 16, [6, 7, 8, 3], avoid);
+
+  // True clue: mid-pass, names the quest region and the gear that answers it.
+  const clueRegion = rng.pick([4, 7, 3]);
+  const cc = regionCenter(clueRegion);
+  const clue = { x: clamp(cc.x + rng.range(-3, 3), 2, W - 3), y: clamp(cc.y + rng.range(-2, 2), 2, H - 3) };
+  carve(tiles, start, clue);
+  tiles[clue.y][clue.x] = "?";
+  avoid.add(key(clue.x, clue.y));
+  const neededGear = quest.kind === "curse" ? "axe" : quest.kind === "relic" ? "crampons" : "shield";
+  clue.text = `Carved cairn: "${quest.verb} ${quest.name} in ${REGION_NAMES[questRegion]} ` +
+    `(region ${questRegion + 1}). ${quest.hint}. The ${GEAR[neededGear].name.toLowerCase()} ` +
+    `(${GEAR[neededGear].glyph}) lies on the way."`;
+
+  // Gear: the needed piece guaranteed on the route, the rest seeded wide.
+  const gearItems = [];
+  const placeGear = (kind, regions) => {
+    for (let tries = 0; tries < 300; tries++) {
+      const x = rng.range(1, W - 2), y = rng.range(1, H - 2);
+      if (!regions.includes(regionOf(x, y))) continue;
+      if (avoid.has(key(x, y)) || isSolid(tiles[y][x]) || tiles[y][x] === "&") continue;
+      if (gearItems.some((g) => dist(g, { x, y }) < 5)) continue;
+      gearItems.push({ kind, x, y, taken: false });
+      avoid.add(key(x, y));
+      return;
+    }
+  };
+  placeGear(neededGear, [7, 4, 8, 3]);
+  for (const kind of rng.shuffle(GEAR_KINDS.filter((k) => k !== neededGear)))
+    placeGear(kind, [3, 4, 5, 6, 7, 8, 1]);
+
+  // Wayshrines: two choice points, one low, one high. Boons drawn in game.js.
+  const shrines = [];
+  for (const regions of [[6, 7], [4, 5, 1]]) {
+    for (let tries = 0; tries < 300 && shrines.length < 2; tries++) {
+      const x = rng.range(1, W - 2), y = rng.range(1, H - 2);
+      if (!regions.includes(regionOf(x, y))) continue;
+      if (avoid.has(key(x, y)) || isSolid(tiles[y][x]) || tiles[y][x] === "&") continue;
+      shrines.push({ x, y, used: false, boons: null });
+      tiles[y][x] = "Y";
+      avoid.add(key(x, y));
+      break;
+    }
+  }
+
+  // Campfires heal once; consumables reward the detour off the trail.
+  const fires = [];
+  for (let i = 0; i < 3; i++) {
+    const x = rng.range(2, W - 3), y = rng.range(2, H - 3);
+    if (avoid.has(key(x, y)) || isSolid(tiles[y][x])) continue;
+    tiles[y][x] = "*"; fires.push({ x, y, lit: true }); avoid.add(key(x, y));
+  }
+  scatter(tiles, rng, "t", 3, [3, 4, 5, 6, 7, 8], avoid); // tonics on the ground
+  scatter(tiles, rng, "f", 3, [3, 4, 5, 6, 7, 8], avoid); // flares on the ground
+
   tiles[start.y][start.x] = ".";
   tiles[exit.y][exit.x] = "X";
-  tiles[clue.y][clue.x] = "?";
-  tiles[goal.y][goal.x] = quest.glyph;
-  tiles[centers[4].y + 2][centers[4].x] = "*";                 // campfire, Wind Col
-  tiles[centers[6].y - 2][centers[6].x] = "*";                 // campfire, Scree Field
-
-  // Gear sits before the danger it gates: crampons before the ice, axe before bramble.
-  const gearSpots = [
-    ["crampons", centers[1].x + 3, centers[1].y + 2],
-    ["axe", centers[2].x - 2, centers[2].y + 2],
-    ["lantern", centers[0].x + 3, centers[0].y - 2],
-    ["shield", centers[4].x - 4, centers[4].y + 1],
-    ["rope", centers[6].x + 3, centers[6].y + 1],
-  ];
-  const items = gearSpots.map(([id, x, y]) => {
-    tiles[y][x] = ".";
-    return { id, kind: "gear", glyph: GEAR[id].glyph, x, y, taken: false };
-  });
-  const supplies = [
-    { id: "tonic", kind: "tonic", glyph: "+", x: centers[3].x - 3, y: centers[3].y + 2, taken: false },
-    { id: "flare", kind: "flare", glyph: "f", x: centers[5].x + 2, y: centers[5].y - 2, taken: false },
-    { id: "tonic", kind: "tonic", glyph: "+", x: centers[7].x - 3, y: centers[7].y - 2, taken: false },
-    { id: "flare", kind: "flare", glyph: "f", x: centers[2].x + 3, y: centers[2].y - 2, taken: false },
-  ];
-  for (const s of supplies) tiles[s.y][s.x] = ".";
-  items.push(...supplies);
-
-  return { seed: String(seedText), quest, tiles, start, exit, goal, clue, items, centers };
+  tiles[questTile.y][questTile.x] = quest.glyph;
+  return { tiles, start, exit, quest, clue, gearItems, shrines, fires, seedText, neededGear };
 }
 
-// The return journey: quest done, the pass itself changes — rockfall, storm ice,
-// bramble growth and a shortcut torn open. Called once, in the open, with a banner.
+// The return journey: the quest is done and the pass itself turns. Rockfall
+// seals a trail, bramble creeps, storm ice sheets the high country — and the
+// same rockfall tears a shortcut open, so the way home is new, not reversed.
 export function changePass(world, rng) {
-  const t = world.tiles;
-  const changes = [];
-  const put = (x, y, glyph, note) => {
-    if (x <= 0 || y <= 0 || x >= W - 1 || y >= H - 1) return;
-    if (["X", "?", "$", "O", "B", "*"].includes(t[y][x])) return;
-    t[y][x] = glyph;
-    changes.push(note);
-  };
-  for (let i = 0; i < 16; i++)
-    put(rng.int(2, W - 3), rng.int(2, H - 3), "~", "storm ice spreads");
-  for (let i = 0; i < 10; i++)
-    put(rng.int(2, W - 3), rng.int(2, H - 3), "&", "bramble creeps over the path");
-  for (let i = 0; i < 8; i++)
-    put(rng.int(2, W - 3), rng.int(2, H - 3), "#", "rockfall blocks a way");
-  // A torn-open shortcut down the middle column of regions.
-  carve(t, world.centers[7], world.centers[4], "=");
-  carve(t, world.centers[4], world.centers[1], "=");
-  changes.push("a rockfall shortcut (=) tears open through Regions 8-5-2");
-  // Keep start, exit and goal reachable tiles themselves clear.
-  t[world.exit.y][world.exit.x] = "X";
-  t[world.goal.y][world.goal.x] = ".";
-  return [...new Set(changes)];
+  const lines = [];
+  const avoid = new Set([key(world.start.x, world.start.y), key(world.exit.x, world.exit.y),
+                         key(world.quest.x, world.quest.y)]);
+  let rock = 0, guard = 0;
+  while (rock < 14 && guard++ < 400) {
+    const x = rng.range(2, W - 3), y = rng.range(2, H - 3);
+    if (avoid.has(key(x, y)) || world.tiles[y][x] !== ".") continue;
+    world.tiles[y][x] = "#"; rock++;
+  }
+  lines.push("ROCKFALL: the pass shakes — trails seal behind you.");
+  scatter(world.tiles, rng, "~", 22, [0, 1, 2, 3, 4, 5], avoid);
+  scatter(world.tiles, rng, "&", 12, [3, 4, 5, 6, 7], avoid);
+  lines.push("STORM: ice sheets the high country, bramble creeps over the low trail.");
+  // The shortcut: a torn scree chute from the quest country toward home.
+  const mid = regionCenter(4);
+  carve(world.tiles, { x: world.quest.x, y: world.quest.y }, mid, "=");
+  carve(world.tiles, mid, { x: world.exit.x + 2, y: world.exit.y - 2 }, "=");
+  world.tiles[world.exit.y][world.exit.x] = "X";
+  lines.push("SHORTCUT: the rockfall tore a scree chute (=) open toward the trailhead.");
+  return lines;
+}
+
+// Storm escalation while returning: every few turns the ice spreads to
+// neighbouring open ground. The meter is visible; dawdling has a price.
+export function spreadStorm(world, rng, count = 2) {
+  let spread = 0, guard = 0;
+  while (spread < count && guard++ < 200) {
+    const x = rng.range(1, W - 2), y = rng.range(1, H - 2);
+    const t = world.tiles[y][x];
+    if (t !== "." && t !== ":" && t !== "%") continue;
+    const nearIce = DIRS.some((d) => tileAt(world, x + d.dx, y + d.dy) === "~");
+    if (!nearIce && rng.chance(0.7)) continue;
+    world.tiles[y][x] = "~"; spread++;
+  }
+  return spread;
 }
 
 export function passable(world, player, x, y) {
-  if (x < 0 || y < 0 || x >= W || y >= H) return { ok: false, why: "the mountain itself" };
-  const t = world.tiles[y][x];
-  if (isSolid(t)) return { ok: false, why: t === "T" ? "pine trees" : "bare rock" };
-  if (t === "&" && !player.gear.has("axe"))
-    return { ok: false, why: "bramble (&) — you need the ice axe (a)" };
-  return { ok: true, tile: t };
+  const t = tileAt(world, x, y);
+  if (isSolid(t)) return false;
+  if (t === "&" && !player.gear.has("axe")) return "bramble"; // passable, but it bites
+  return true;
 }
-
-export function tileAt(world, x, y) {
-  return world.tiles[y]?.[x] ?? "#";
-}
-export { key };
